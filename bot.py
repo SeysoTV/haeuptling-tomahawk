@@ -14,7 +14,8 @@ from discord.ext import commands
 LAGERFEUER_KANAL_ID = 1587226172389982249  # Kanal für Versammlungen / Appelle
 FRAGE_KANAL_ID = 1587226598187475126  # Kanal für Fragen über Apachen / Ndé
 AKTEN_ARCHIV_KANAL_ID = 1587226806090731561  # Kanal für Stammesakten
-TICKET_LOG_KANAL_ID = 123456789012345678  # Kanal für Ticket-Meldungen
+TICKET_LOG_KANAL_ID = 1587239871989284874  # Kanal für Ticket-Meldungen
+WILLKOMMEN_KANAL_ID = 1586849225398947901  # Kanal für Willkommensnachrichten
 
 ROLLE_NADEHI = "Nadehi"
 ROLLE_STAMMESRAT = "Stammesrat"
