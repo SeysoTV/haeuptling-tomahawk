@@ -17,6 +17,27 @@ AKTEN_ARCHIV_KANAL_ID = 1587226806090731561  # Kanal für Stammesakten
 TICKET_LOG_KANAL_ID = 1587239871989284874  # Kanal für Ticket-Meldungen
 WILLKOMMEN_KANAL_ID = 1586849225398947901  # Kanal für Willkommensnachrichten
 
+import asyncio
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+import re
+import sqlite3
+import threading
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+# ==========================================
+# EINSTELLUNGEN FÜR DIE NADEHI
+# ==========================================
+LAGERFEUER_KANAL_ID = 123456789012345678  # Kanal für Versammlungen / Appelle
+FRAGE_KANAL_ID = 123456789012345678  # Kanal für Fragen über Apachen / Ndé
+AKTEN_ARCHIV_KANAL_ID = 123456789012345678  # Kanal für Stammesakten
+TICKET_LOG_KANAL_ID = 123456789012345678  # Kanal für Ticket-Meldungen
+WILLKOMMEN_KANAL_ID = 123456789012345678  # Kanal für Willkommensnachrichten
+STORY_ARCHIV_KANAL_ID = 123456789012345678  # Kanal für Charakter-Stories
+
 ROLLE_NADEHI = "Nadehi"
 ROLLE_STAMMESRAT = "Stammesrat"
 
@@ -205,10 +226,8 @@ def find_custom_woerterbuch_hits(text: str):
 
 
 def build_frage_antwort(frage_text: str) -> str:
-  # 1. Zuerst im eigenen Lern-Wörterbuch suchen
   custom_hits = find_custom_woerterbuch_hits(frage_text)
 
-  # 2. Danach im Basis-Wissen suchen
   text_low = frage_text.lower().strip()
   scores = {}
   for topic, patterns in TOPIC_PATTERNS.items():
@@ -325,6 +344,71 @@ async def sync_live_message(bot_instance: commands.Bot, key_name: str, embed: di
     await msg.edit(embed=embed)
   except Exception:
     pass
+
+
+# ==========================================
+# ROLLEN-UMFRAGE (MITGLIEDER ZUM ANKREUZEN)
+# ==========================================
+class RollenUmfrageData:
+  def __init__(self, titel: str, beschreibung: str, max_auswahl: int = 1):
+    self.titel = titel
+    self.beschreibung = beschreibung
+    self.max_auswahl = max_auswahl
+    self.stimmen = {}  # {voter_id: [user_id_1, ...]}
+
+  def build_embed(self, guild: discord.Guild):
+    zaehler = {}
+    for gewaehlte_liste in self.stimmen.values():
+      for uid in gewaehlte_liste:
+        zaehler[uid] = zaehler.get(uid, 0) + 1
+
+    sortiert = sorted(zaehler.items(), key=lambda x: x[1], reverse=True)
+
+    embed = discord.Embed(
+        title=f"📊 Umfrage: {self.titel}",
+        description=f"{self.beschreibung}\n\n*Wähle unten im Menü bis zu **{self.max_auswahl}** Person(en) aus.*",
+        color=discord.Color.from_rgb(184, 134, 11),
+    )
+
+    if not sortiert:
+      embed.add_field(name="Aktueller Stand", value="Noch keine Stimmen abgegeben.", inline=False)
+    else:
+      zeilen = []
+      for uid, anzahl in sortiert:
+        member = guild.get_member(uid)
+        name = member.display_name if member else f"Unbekannt ({uid})"
+        balken = "🟦" * min(anzahl, 10)
+        zeilen.append(f"• **{name}**: **{anzahl}** Stimme(n) {balken}")
+      embed.add_field(
+          name=f"Abgegebene Stimmen ({len(self.stimmen)} Wähler)",
+          value="\n".join(zeilen)[:1024],
+          inline=False,
+      )
+
+    embed.set_footer(text="Häuptling Tomahawk • Du kannst deine Stimme jederzeit ändern.")
+    return embed
+
+
+class RollenUmfrageView(discord.ui.View):
+  def __init__(self, data: RollenUmfrageData):
+    super().__init__(timeout=None)
+    self.data = data
+
+    self.user_select = discord.ui.UserSelect(
+        placeholder="Wähle ein oder mehrere Mitglieder aus...",
+        min_values=1,
+        max_values=data.max_auswahl,
+    )
+    self.user_select.callback = self.on_select
+    self.add_item(self.user_select)
+
+  async def on_select(self, interaction: discord.Interaction):
+    gewaehlte_ids = [u.id for u in self.user_select.values]
+    self.data.stimmen[interaction.user.id] = gewaehlte_ids
+
+    await interaction.message.edit(embed=self.data.build_embed(interaction.guild))
+    namen = ", ".join([u.display_name for u in self.user_select.values])
+    await interaction.response.send_message(f"✅ Deine Stimme für **{namen}** wurde gezählt!", ephemeral=True)
 
 
 # ==========================================
@@ -947,6 +1031,35 @@ async def storypanel(interaction: discord.Interaction):
   await interaction.response.send_message("Story-Panel gesendet!", ephemeral=True)
 
 
+@bot.tree.command(
+    name="rollen_umfrage",
+    description="Startet eine Umfrage mit allen Discord-Mitgliedern zum Ankreuzen",
+)
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(
+    rolle="Welche Rolle wird gewählt? (z. B. Häuptling, Schamane, Pferdetrainer)",
+    max_auswahl="Wie viele Personen darf jeder ankreuzen? (1 bis 10)",
+    beschreibung="Kurzer Info-Text zur Wahl (optional)",
+)
+async def rollen_umfrage(
+    interaction: discord.Interaction,
+    rolle: str,
+    max_auswahl: int = 1,
+    beschreibung: str = "Stimmt ab, wer diese Aufgabe bei den Nadehi übernehmen soll!",
+):
+  max_auswahl = max(1, min(10, max_auswahl))
+  data = RollenUmfrageData(
+      titel=f"Wer soll {rolle} sein?",
+      beschreibung=beschreibung,
+      max_auswahl=max_auswahl,
+  )
+  await interaction.channel.send(
+      embed=data.build_embed(interaction.guild),
+      view=RollenUmfrageView(data),
+  )
+  await interaction.response.send_message(f"✅ Umfrage für **{rolle}** wurde gestartet!", ephemeral=True)
+
+
 # ==========================================
 # SLASH-BEFEHLE: PANELS & VERWALTUNG
 # ==========================================
@@ -1061,4 +1174,3 @@ threading.Thread(target=run_web, daemon=True).start()
 TOKEN = os.getenv("DISCORD_TOKEN")
 if not TOKEN:
   raise RuntimeError("DISCORD_TOKEN ist nicht gesetzt!")
-bot.run(TOKEN)
