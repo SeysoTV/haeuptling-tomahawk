@@ -20,12 +20,18 @@ WILLKOMMEN_KANAL_ID = 1586849225398947901  # Kanal für Willkommensnachrichten
 ROLLE_NADEHI = "Nadehi"
 ROLLE_STAMMESRAT = "Stammesrat"
 
+DB_PATH = os.getenv("DB_PATH", "nadehi.db")
+
 
 # ==========================================
 # DATENBANK (SQLite)
 # ==========================================
+def get_conn():
+  return sqlite3.connect(DB_PATH)
+
+
 def init_db():
-  conn = sqlite3.connect("nadehi.db")
+  conn = get_conn()
   c = conn.cursor()
   c.execute("""
         CREATE TABLE IF NOT EXISTS vorrat (
@@ -53,6 +59,33 @@ def init_db():
             message_id INTEGER
         )
     """)
+  c.execute("""
+        CREATE TABLE IF NOT EXISTS char_stories (
+            user_id TEXT PRIMARY KEY,
+            username TEXT,
+            char_name TEXT,
+            herkunft TEXT,
+            geschichte TEXT,
+            staerken_schwaechen TEXT,
+            ziel TEXT,
+            message_id INTEGER
+        )
+    """)
+  c.execute("""
+        CREATE TABLE IF NOT EXISTS woerterbuch (
+            begriff TEXT PRIMARY KEY,
+            kategorie TEXT,
+            erklaerung TEXT,
+            autor TEXT
+        )
+    """)
+  c.execute("""
+        CREATE TABLE IF NOT EXISTS live_messages (
+            key_name TEXT PRIMARY KEY,
+            channel_id INTEGER,
+            message_id INTEGER
+        )
+    """)
   conn.commit()
   conn.close()
 
@@ -60,94 +93,148 @@ def init_db():
 init_db()
 
 
+def save_live_message(key_name: str, channel_id: int, message_id: int):
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute(
+      "REPLACE INTO live_messages (key_name, channel_id, message_id) VALUES (?, ?, ?)",
+      (key_name, channel_id, message_id),
+  )
+  conn.commit()
+  conn.close()
+
+
+def get_live_message_ref(key_name: str):
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute("SELECT channel_id, message_id FROM live_messages WHERE key_name = ?", (key_name,))
+  row = c.fetchone()
+  conn.close()
+  return row
+
+
 # ==========================================
-# WISSENSDATENBANK: APACHEN / NDÉ / NADEHI
+# BASIS-WISSENSDATENBANK: APACHEN / NDÉ / NADEHI
 # ==========================================
 APACHEN_WISSEN = {
     "name": (
-        "**Was bedeutet Ndé / Apache?**\n"
-        "Die Apachen nennen sich selbst **Ndé** (oder *Ndee* / *Indé*), was so viel wie „das Volk“ oder „die Menschen“ bedeutet. "
-        "Der Name *Apache* stammt ursprünglich von Nachbarvölkern und spanischen Siedlern. Die **Nadehi** orientieren sich in unserem RP an der Kultur, Ehre und Naturverbundenheit der Ndé."
+        "**Name & Bedeutung (Ndé / Nadehi)**\n"
+        "Die Apachen nennen sich selbst **Ndé** (regional auch *Ndee* oder *Indé*) – „das Volk“ oder „die Menschen“. "
+        "Der Begriff *Apache* stammt von Nachbarvölkern und spanischen Chronisten. Die **Nadehi** sind unsere RedM-Interpretation mit Fokus auf Ehre, Zusammenhalt und Naturkunde."
+    ),
+    "mais_dijin": (
+        "**Maismehl, Dijin & Nahrung**\n"
+        "In der Kultur der Ndé spielte **Maismehl** eine wichtige Rolle – sowohl als Alltagsnahrung (z. B. Fladen, Brei oder geröstetes Mehl auf Reisen) als auch in zeremoniellen Zusammenhängen. "
+        "Dazu kamen Wildfleisch, Trockenfleisch, Eicheln, Nüsse, Beeren, Kakteenfrüchte und wilde Wurzeln."
+    ),
+    "agave_mescal": (
+        "**Agave, Mescal & Pflanzenkunde**\n"
+        "Die **Agave** war ein Überlebensschatz: Aus dem Herzen ließ sich Nahrung gewinnen, aus Fasern Seile und Sandalen flechten, und die Blätter dienten als Werkhilfe. "
+        "Wissen über Wasserstellen, Heilkräuter und giftige Pflanzen trennte erfahrene Kundschafter von Neulingen."
     ),
     "natur": (
-        "**Verbundenheit mit der Natur & Überleben**\n"
-        "Die Ndé kannten ihre Heimat (Berge, Wüsten, Flüsse und Wälder) bis ins kleinste Detail. Sie benannten markante Felsen, Bäume, Höhlen und Quellen, um sich jederzeit zurechtzufinden. "
-        "Auch nachts orientierten sie sich an den Sternen, und Kinder lernten früh, welche Pflanzen essbar oder heilend sind (z. B. Agave und Eicheln)."
+        "**Natur, Spurenlesen & Orientierung**\n"
+        "Die Ndé lasen Landschaften wie ein Buch: Felsformen, Windrichtung, Vogelrufe, Bodenabdrücke und Sternbilder. "
+        "Im RedM-RP heißt das: nicht blind reinrennen, sondern Höhenlagen nutzen, Schatten suchen und Rückzugswege kennen."
     ),
-    "alltag": (
-        "**Alltag, Jagen & Rollen im Stamm**\n"
-        "Die Ndé waren nicht nur Jäger und Krieger, sondern Meister des Rückzugs, der Tarnung und der Selbstversorgung. "
-        "Männer wie Frauen trugen zum Überleben der Gemeinschaft bei: Ob bei der Jagd, dem Sammeln von Nahrung oder dem Handwerk. "
-        "Die Frauen flochten unter anderem kunstvolle Körbe aus Weide, Pappel und Sumach (sogenannte *burden baskets*), die mit Lederfransen und Pflanzenfasern verziert wurden."
+    "alltag_rollen": (
+        "**Alltag, Jagd & Rollen im Stamm**\n"
+        "Überleben war Gemeinschaftsarbeit: Jagd, Spähen, Verteidigung, Vorratsverarbeitung, Leder- und Korbflechterei sowie Heilkunde griffen ineinander. "
+        "Frauen hatten großen Einfluss auf Familie, Besitz, Hausrat und teils auch Ratsentscheidungen."
+    ),
+    "koerbe_handwerk": (
+        "**Körbe, Leder & Handwerk**\n"
+        "Geflochtene Körbe (u. a. aus Weide, Sumach oder Pappel) waren robust genug für Wasser- und Sammelarbeit. "
+        "Lederarbeiten, Knochenschmuck und einfache Werkzeuge wurden nach Nutzen und Haltbarkeit gefertigt."
     ),
     "wohnen": (
-        "**Wie wohnten die Apachen? (Wickiup)**\n"
-        "Traditionell lebten viele Apachen in **Wickiups** (auch *Gowa* genannt) – kuppelförmigen Hütten aus gebogenen Ästen, bedeckt mit Zweigen, Gras, Schilf oder Fellen. "
-        "Sie waren leicht auf- und abzubauen und schützten gut vor Hitze und Kälte."
+        "**Wohnen (Wickiup / Gowa)**\n"
+        "Typisch für viele Apachen-Gruppen waren **Wickiups** (*Gowa*): kuppelförmige Unterstände aus gebogenen Ästen, gedeckt mit Gras, Zweigen, Schilf oder Fellen."
+    ),
+    "pferde_waffen": (
+        "**Pferde, Kundschafter & Waffen (Tomahawk)**\n"
+        "Ab dem Kontakt mit Pferden wurden Apachen zu extrem mobilen Reitern und Plänklern. "
+        "Ein **Tomahawk** ist im historischen Kontext eher ein Handels- und Mehrzweckbeil, wird im RP aber oft als Symbol- oder Zweitname genutzt."
     ),
     "taenze": (
-        "**Zeremonien, Musik & Geisterwelt**\n"
-        "Musik und Gesänge wurden mündlich von Generation zu Generation weitergegeben, besonders abends am Feuer. "
-        "Bekannt sind traditionelle Tänze der Berggeister (*Gaan*-Tänzer): Vier schwarz maskierte Tänzer stehen für die vier Himmelsrichtungen, begleitet von einem fünften Tänzer, der böse Geister fernhält. "
-        "Typische Instrumente sind Flöten, Trommeln und die einsaitige Apache-Violine aus Agavenholz."
+        "**Tänze, Musik & Geisterwelt**\n"
+        "Gesänge, Trommeln, Flöten und die einsaitige Apache-Violine begleiteten Feste und Heilungsrituale. "
+        "Die **Gaan- / Berggeister-Tänze** stehen für Schutz, Ordnung und Gleichgewicht."
     ),
     "geschichte": (
-        "**Geschichte & Zusammenleben**\n"
-        "Die Ndé lebten meist in kleineren, sehr mobilen Gruppen und Familienverbänden, die sich bei Bedarf zu größeren Räten versammelten. "
-        "Konflikte oder Überfälle wurden strategisch und vorsichtig geführt – Frieden, Schutz der Familie und Respekt vor dem Land standen im Vordergrund. "
-        "Berühmte Persönlichkeiten der Apachen-Geschichte sind unter anderem **Geronimo**, **Cochise** und **Mangas Coloradas**."
+        "**Geschichte & Persönlichkeiten**\n"
+        "Die Ndé lebten in dezentralen Gruppen und Familienverbänden. Historisch bekannt sind u. a. **Mangas Coloradas**, **Cochise**, **Victorio** und **Geronimo**."
     ),
     "rp": (
-        "**Tipps für authentisches Nadehi-RP in RedM**\n"
-        "• **Respekt vor dem Land:** Verschwende nichts von erlegten Tieren.\n"
-        "• **Ruhiges Auftreten:** Beobachte erst, bevor du sprichst oder handelst.\n"
-        "• **Gemeinschaft:** Entscheidungen trifft der Stamm gemeinsam am Feuer im Rat.\n"
-        "• **Sprache & Stil:** Nutze bildhafte, ruhige Sprache ohne modernes Slang-Vokabular."
+        "**Tipps für gutes Nadehi-RP in RedM**\n"
+        "• **Konkrete Fragen stellen:** Nutze `/begriff_neu`, um euer eigenes Stammes-Wörterbuch zu pflegen.\n"
+        "• **Ressourcen ausspielen:** Wer Vorrat entnimmt, trägt ihn ein.\n"
+        "• **Charakter-Tiefe:** Nutze `/storypanel`, um die Geschichte deines Charakters für alle sichtbar zu machen."
     ),
 }
 
-KEYWORDS = {
-    "name": ["ndé", "nde", "nadehi", "bedeutung", "name", "heißt", "apache"],
-    "natur": ["natur", "land", "pflanze", "stern", "überleben", "wald", "wüste", "berg", "agave", "orientierung"],
-    "alltag": ["alltag", "jagen", "jagd", "frau", "mann", "rolle", "korb", "körbe", "leben", "lebten", "essen", "nahrung"],
-    "wohnen": ["wohn", "haus", "hütte", "zelt", "wickiup", "gowa", "tipi", "schlaf"],
-    "taenze": ["tanz", "tänz", "musik", "lied", "gesang", "geist", "zeremonie", "violine", "trommel", "flöte", "gaan", "fest"],
-    "geschichte": ["geschichte", "früher", "geronimo", "cochise", "krieg", "kampf", "frieden", "historisch", "stamm"],
-    "rp": ["rp", "redm", "tipp", "spielen", "verhalten", "regel", "sprache"],
+TOPIC_PATTERNS = {
+    "mais_dijin": [r"\bmais\w*", r"\bmehl\w*", r"\bdijin\w*", r"\bbrot\w*", r"\bbrei\w*", r"\bessen\w*", r"\bnahrung\w*", r"\bproviant\w*", r"\bkorn\w*"],
+    "agave_mescal": [r"\bagav\w*", r"\bmescal\w*", r"\bkaktee?\w*", r"\bheil\w*", r"\bpflanz\w*", r"\bkräuter?\w*"],
+    "koerbe_handwerk": [r"\bkorb\w*", r"\bkörb\w*", r"\bflecht\w*", r"\bleder\w*", r"\bhandwerk\w*", r"\bwerkzeug\w*"],
+    "wohnen": [r"\bwickiup\w*", r"\bgowa\w*", r"\bhütt\w*", r"\bwohn\w*", r"\btipi\w*", r"\blager\w*"],
+    "pferde_waffen": [r"\bpferd\w*", r"\breit\w*", r"\btomahawk\w*", r"\bwaffe\w*", r"\bbogen\w*", r"\bpfeil\w*", r"\bkundschaft\w*"],
+    "taenze": [r"\btanz\w*", r"\btänz\w*", r"\bgaan\w*", r"\bgeist\w*", r"\bmusik\w*", r"\bvioline?\w*", r"\btrommel\w*", r"\bflöt\w*", r"\bzeremon\w*"],
+    "geschichte": [r"\bgeschicht\w*", r"\bgeronimo\w*", r"\bcochise\w*", r"\bmangas\w*", r"\bvictorio\w*", r"\bkrieg\w*", r"\bfrieden\w*"],
+    "alltag_rollen": [r"\balltag\w*", r"\bjagd\w*", r"\bjag\w*", r"\bfrau\w*", r"\bmann\w*", r"\bmänner\w*", r"\bfrauen\w*", r"\brolle\w*", r"\brat\w*"],
+    "natur": [r"\bnatur\w*", r"\bspur\w*", r"\bsterne?\w*", r"\borientier\w*", r"\bwüst\w*", r"\bberg\w*", r"\bwasser\w*"],
+    "name": [r"\bndé\w*", r"\bnde\w*", r"\bnadehi\w*", r"\bapache\w*", r"\bbedeut\w*", r"\bname\w*"],
+    "rp": [r"\bredm\w*", r"\brp\w*", r"\bregel\w*", r"\btipp\w*", r"\bspiel\w*"],
 }
 
 
-def find_apache_answer(text: str) -> str:
+def find_custom_woerterbuch_hits(text: str):
   text_low = text.lower()
-  best_key = None
-  best_score = 0
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute("SELECT begriff, kategorie, erklaerung FROM woerterbuch")
+  rows = c.fetchall()
+  conn.close()
 
-  for key, words in KEYWORDS.items():
-    score = sum(1 for w in words if w in text_low)
-    if score > best_score:
-      best_score = score
-      best_key = key
+  hits = []
+  for begriff, kategorie, erklaerung in rows:
+    if begriff.lower() in text_low:
+      kat = f" *({kategorie})*" if kategorie else ""
+      hits.append(f"**📖 {begriff}**{kat}\n{erklaerung}")
+  return hits
 
-  if best_key:
-    return APACHEN_WISSEN[best_key]
+
+def build_frage_antwort(frage_text: str) -> str:
+  # 1. Zuerst im eigenen Lern-Wörterbuch suchen
+  custom_hits = find_custom_woerterbuch_hits(frage_text)
+
+  # 2. Danach im Basis-Wissen suchen
+  text_low = frage_text.lower().strip()
+  scores = {}
+  for topic, patterns in TOPIC_PATTERNS.items():
+    score = sum(1 for pat in patterns if re.search(pat, text_low))
+    if score > 0:
+      scores[topic] = score
+
+  ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+  base_hits = [APACHEN_WISSEN[k] for k, _ in ranked[:2]]
+
+  combined = custom_hits[:2] + base_hits
+  if combined:
+    return "\n\n".join(combined[:3])
 
   return (
-      "Howgh! Zu dieser Frage habe ich im Geist der Ahnen noch keinen genauen Eintrag.\n"
-      "Du kannst mich unter anderem fragen zu:\n"
-      "• **Name & Bedeutung** (`Was bedeutet Ndé?`)\n"
-      "• **Wohnen** (`Wie wohnten Apachen? / Wickiup`)\n"
-      "• **Alltag & Jagd** (`Rollen von Mann und Frau, Körbe`)\n"
-      "• **Natur & Überleben** (`Pflanzen, Sterne, Orientierung`)\n"
-      "• **Musik, Tänze & Zeremonien** (`Gaan-Tänzer, Flöte`)\n"
-      "• **Geschichte & RP-Tipps**"
+      f"Howgh – zu **„{frage_text[:120]}“** habe ich noch keinen Eintrag.\n"
+      "Ihr könnt mir neue Begriffe (wie *Dijin*, Orte oder Stammeswörter) jederzeit mit **`/begriff_neu`** beibringen!\n"
+      "Oder nutze **`/wissenpanel`** / **`/woerterbuch`** zum Nachschlagen."
   )
 
 
 # ==========================================
-# EMBED HELFER
+# EMBED HELFER & LIVE-UPDATES
 # ==========================================
 def get_vorrat_embed():
-  conn = sqlite3.connect("nadehi.db")
+  conn = get_conn()
   c = conn.cursor()
   c.execute("SELECT name, menge, min_menge FROM vorrat ORDER BY name ASC")
   rows = c.fetchall()
@@ -161,20 +248,20 @@ def get_vorrat_embed():
   if not rows:
     embed.description += "Das Vorratslager ist derzeit leer."
   else:
-    text = ""
+    lines = []
     for name, menge, min_menge in rows:
       warn = " ⚠️ *(wenig Vorrat!)*" if menge < min_menge else ""
-      text += f"• **{name}:** {menge} Stk.{warn}\n"
-    embed.description += text
+      lines.append(f"• **{name}:** {menge} Stk.{warn}")
+    embed.description += "\n".join(lines)
 
   embed.set_footer(text=f"Häuptling Tomahawk • Stand: {datetime.now().strftime('%d.%m.%Y %H:%M')}")
   return embed
 
 
 def get_reisen_embed():
-  conn = sqlite3.connect("nadehi.db")
+  conn = get_conn()
   c = conn.cursor()
-  c.execute("SELECT username, zeitraum, grund FROM reisen")
+  c.execute("SELECT username, zeitraum, grund FROM reisen ORDER BY username ASC")
   rows = c.fetchall()
   conn.close()
 
@@ -207,8 +294,158 @@ def build_stammesakte_embed(member: discord.Member, stammesname: str, rolle: str
   return embed
 
 
-live_vorrat_msg = None
-live_reisen_msg = None
+def build_char_story_embed(member: discord.Member, char_name: str, herkunft: str, geschichte: str, staerken_schwaechen: str, ziel: str):
+  embed = discord.Embed(
+      title=f"📜 Charakter-Geschichte: {char_name or member.display_name}",
+      color=discord.Color.from_rgb(150, 90, 45),
+  )
+  embed.set_thumbnail(url=member.display_avatar.url)
+  embed.add_field(name="👤 Spieler", value=member.mention, inline=True)
+  embed.add_field(name="🏕️ Herkunft / Clan", value=herkunft or "Unbekannt", inline=True)
+  embed.add_field(name="📖 Hintergrundgeschichte", value=geschichte or "Keine Geschichte eingetragen.", inline=False)
+  embed.add_field(name="⚖️ Stärken & Schwächen", value=staerken_schwaechen or "—", inline=False)
+  embed.add_field(name="🎯 Ziel / Weg im Stamm", value=ziel or "—", inline=False)
+  embed.set_footer(text=f"Chronik der Nadehi • {datetime.now().strftime('%d.%m.%Y %H:%M')}")
+  return embed
+
+
+async def sync_live_message(bot_instance: commands.Bot, key_name: str, embed: discord.Embed):
+  ref = get_live_message_ref(key_name)
+  if not ref:
+    return
+  channel_id, message_id = ref
+  channel = bot_instance.get_channel(channel_id)
+  if not channel:
+    try:
+      channel = await bot_instance.fetch_channel(channel_id)
+    except Exception:
+      return
+  try:
+    msg = await channel.fetch_message(message_id)
+    await msg.edit(embed=embed)
+  except Exception:
+    pass
+
+
+# ==========================================
+# MODALS & VIEWS: CHARAKTER-STORY
+# ==========================================
+class CharStoryModal(discord.ui.Modal, title="Meine Charakter-Geschichte"):
+  def __init__(self, char_name="", herkunft="", geschichte="", staerken_schwaechen="", ziel=""):
+    super().__init__()
+    self.c_name = discord.ui.TextInput(label="Charaktername", placeholder="z. B. Grauer Wolf", default=char_name, max_length=80)
+    self.c_herkunft = discord.ui.TextInput(label="Herkunft / Clan", placeholder="z. B. Südliche Berge / Mescalero", default=herkunft, required=False, max_length=120)
+    self.c_geschichte = discord.ui.TextInput(
+        label="Hintergrundgeschichte",
+        style=discord.TextStyle.paragraph,
+        placeholder="Wie bist du aufgewachsen? Was hat dich zu den Nadehi geführt?",
+        default=geschichte,
+        max_length=1000,
+    )
+    self.c_staerken = discord.ui.TextInput(
+        label="Stärken & Schwächen",
+        style=discord.TextStyle.paragraph,
+        placeholder="z. B. Stärke: Spurenlesen | Schwäche: Sturköpfig",
+        default=staerken_schwaechen,
+        required=False,
+        max_length=400,
+    )
+    self.c_ziel = discord.ui.TextInput(
+        label="Ziel / Weg im Stamm",
+        placeholder="z. B. Bester Heiler werden, den Stamm schützen...",
+        default=ziel,
+        required=False,
+        max_length=300,
+    )
+    self.add_item(self.c_name)
+    self.add_item(self.c_herkunft)
+    self.add_item(self.c_geschichte)
+    self.add_item(self.c_staerken)
+    self.add_item(self.c_ziel)
+
+  async def on_submit(self, interaction: discord.Interaction):
+    uid = str(interaction.user.id)
+    conn = get_conn()
+    c = conn.cursor()
+    c.execute("SELECT message_id FROM char_stories WHERE user_id = ?", (uid,))
+    row = c.fetchone()
+    msg_id = row[0] if row else None
+    new_msg_id = msg_id
+
+    embed = build_char_story_embed(
+        interaction.user,
+        self.c_name.value,
+        self.c_herkunft.value,
+        self.c_geschichte.value,
+        self.c_staerken.value,
+        self.c_ziel.value,
+    )
+
+    archiv = interaction.guild.get_channel(STORY_ARCHIV_KANAL_ID)
+    if archiv:
+      if msg_id:
+        try:
+          old_msg = await archiv.fetch_message(msg_id)
+          await old_msg.edit(embed=embed)
+        except Exception:
+          sent = await archiv.send(embed=embed)
+          new_msg_id = sent.id
+      else:
+        sent = await archiv.send(embed=embed)
+        new_msg_id = sent.id
+
+    c.execute(
+        """
+        REPLACE INTO char_stories (user_id, username, char_name, herkunft, geschichte, staerken_schwaechen, ziel, message_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (uid, interaction.user.display_name, self.c_name.value, self.c_herkunft.value, self.c_geschichte.value, self.c_staerken.value, self.c_ziel.value, new_msg_id),
+    )
+    conn.commit()
+    conn.close()
+
+    await interaction.response.send_message(f"✅ Deine Charakter-Story für **{self.c_name.value}** wurde gespeichert!", ephemeral=True)
+
+
+class StoryReadSelectView(discord.ui.View):
+  def __init__(self):
+    super().__init__(timeout=60)
+
+  @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Wessen Geschichte möchtest du lesen?")
+  async def pick(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+    member = select.values[0]
+    if not isinstance(member, discord.Member):
+      member = await interaction.guild.fetch_member(member.id)
+
+    conn = get_conn()
+    c = conn.cursor()
+    c.execute("SELECT char_name, herkunft, geschichte, staerken_schwaechen, ziel FROM char_stories WHERE user_id = ?", (str(member.id),))
+    row = c.fetchone()
+    conn.close()
+
+    if not row:
+      await interaction.response.send_message("❌ Dieses Mitglied hat noch keine Charakter-Story hinterlegt.", ephemeral=True)
+      return
+
+    await interaction.response.send_message(embed=build_char_story_embed(member, *row), ephemeral=True)
+
+
+class StoryPanelView(discord.ui.View):
+  def __init__(self):
+    super().__init__(timeout=None)
+
+  @discord.ui.button(label="Eigene Story schreiben / ändern", style=discord.ButtonStyle.primary, emoji="📜", custom_id="nadehi_story_edit")
+  async def edit_story(self, interaction: discord.Interaction, button: discord.ui.Button):
+    conn = get_conn()
+    c = conn.cursor()
+    c.execute("SELECT char_name, herkunft, geschichte, staerken_schwaechen, ziel FROM char_stories WHERE user_id = ?", (str(interaction.user.id),))
+    row = c.fetchone()
+    conn.close()
+    await interaction.response.send_modal(CharStoryModal(*(row if row else ("", "", "", "", ""))))
+
+  @discord.ui.button(label="Story eines Mitglieds lesen", style=discord.ButtonStyle.secondary, emoji="🔍", custom_id="nadehi_story_read")
+  async def read_story(self, interaction: discord.Interaction, button: discord.ui.Button):
+    await interaction.response.send_message("Wähle das Mitglied:", view=StoryReadSelectView(), ephemeral=True)
 
 
 # ==========================================
@@ -218,12 +455,14 @@ class WissenSelect(discord.ui.Select):
   def __init__(self):
     options = [
         discord.SelectOption(label="Name & Bedeutung (Ndé)", value="name", emoji="🪶"),
-        discord.SelectOption(label="Natur & Überleben", value="natur", emoji="🌲"),
-        discord.SelectOption(label="Alltag, Jagd & Rollen", value="alltag", emoji="🏹"),
-        discord.SelectOption(label="Wohnen (Wickiup)", value="wohnen", emoji="⛺"),
+        discord.SelectOption(label="Maismehl, Dijin & Nahrung", value="mais_dijin", emoji="🌽"),
+        discord.SelectOption(label="Agave, Mescal & Heilpflanzen", value="agave_mescal", emoji="🌵"),
+        discord.SelectOption(label="Körbe, Leder & Handwerk", value="koerbe_handwerk", emoji="🧺"),
+        discord.SelectOption(label="Wohnen (Wickiup / Gowa)", value="wohnen", emoji="⛺"),
+        discord.SelectOption(label="Pferde, Tomahawk & Jagd", value="pferde_waffen", emoji="🐎"),
         discord.SelectOption(label="Tänze, Musik & Geister", value="taenze", emoji="🔥"),
         discord.SelectOption(label="Geschichte der Apachen", value="geschichte", emoji="📜"),
-        discord.SelectOption(label="Tipps für Nadehi-RP", value="rp", emoji="🐎"),
+        discord.SelectOption(label="Tipps für Nadehi-RP", value="rp", emoji="🏹"),
     ]
     super().__init__(placeholder="Wähle ein Thema über die Apachen/Ndé...", options=options, custom_id="select_apache_wissen")
 
@@ -250,10 +489,13 @@ class VorratModal(discord.ui.Modal):
   def __init__(self, mode: str):
     super().__init__(title="Vorrat einlagern" if mode == "add" else "Vorrat entnehmen")
     self.mode = mode
-    self.name_in = discord.ui.TextInput(label="Gegenstand", placeholder="z. B. Pfeile, Hirschfleisch, Heilkräuter")
+    self.name_in = discord.ui.TextInput(label="Gegenstand", placeholder="z. B. Maismehl, Dijin, Pfeile, Felle")
     self.menge_in = discord.ui.TextInput(label="Menge", placeholder="z. B. 10")
+    self.min_in = discord.ui.TextInput(label="Mindestbestand (optional)", placeholder="z. B. 5", required=False)
     self.add_item(self.name_in)
     self.add_item(self.menge_in)
+    if mode == "add":
+      self.add_item(self.min_in)
 
   async def on_submit(self, interaction: discord.Interaction):
     try:
@@ -264,35 +506,39 @@ class VorratModal(discord.ui.Modal):
       await interaction.response.send_message("❌ Bitte gib eine gültige positive Zahl ein.", ephemeral=True)
       return
 
+    min_qty = 5
+    if self.mode == "add" and self.min_in.value.strip():
+      try:
+        min_qty = max(0, int(self.min_in.value.strip()))
+      except ValueError:
+        await interaction.response.send_message("❌ Mindestbestand muss eine Zahl sein.", ephemeral=True)
+        return
+
     item = self.name_in.value.strip()
-    conn = sqlite3.connect("nadehi.db")
+    conn = get_conn()
     c = conn.cursor()
-    c.execute("SELECT menge FROM vorrat WHERE name = ?", (item,))
+    c.execute("SELECT menge, min_menge FROM vorrat WHERE LOWER(name) = LOWER(?)", (item,))
     row = c.fetchone()
 
     if self.mode == "add":
       if row:
-        c.execute("UPDATE vorrat SET menge = ? WHERE name = ?", (row[0] + qty, item))
+        new_min = min_qty if self.min_in.value.strip() else row[1]
+        c.execute("UPDATE vorrat SET menge = ?, min_menge = ? WHERE LOWER(name) = LOWER(?)", (row[0] + qty, new_min, item))
       else:
-        c.execute("INSERT INTO vorrat (name, menge, min_menge) VALUES (?, ?, ?)", (item, qty, 5))
+        c.execute("INSERT INTO vorrat (name, menge, min_menge) VALUES (?, ?, ?)", (item, qty, min_qty))
       msg = f"✅ **{qty}x {item}** wurden ins Stammeslager gelegt."
     else:
       if not row or row[0] < qty:
         conn.close()
         await interaction.response.send_message("❌ Nicht genug Vorrat vorhanden!", ephemeral=True)
         return
-      c.execute("UPDATE vorrat SET menge = ? WHERE name = ?", (row[0] - qty, item))
+      c.execute("UPDATE vorrat SET menge = ? WHERE LOWER(name) = LOWER(?)", (row[0] - qty, item))
       msg = f"🏹 **{qty}x {item}** wurden aus dem Lager entnommen."
 
     conn.commit()
     conn.close()
 
-    if live_vorrat_msg:
-      try:
-        await live_vorrat_msg.edit(embed=get_vorrat_embed())
-      except Exception:
-        pass
-
+    await sync_live_message(interaction.client, "vorrat", get_vorrat_embed())
     await interaction.response.send_message(msg, ephemeral=True)
 
 
@@ -317,11 +563,11 @@ class VorratPanelView(discord.ui.View):
 # MODALS & VIEWS: REISEN / ABMELDUNGEN
 # ==========================================
 class ReiseModal(discord.ui.Modal, title="Auf weite Reise / Jagd"):
-  zeitraum = discord.ui.TextInput(label="Zeitraum", placeholder="z. B. 29.12. - 03.01.")
+  zeitraum = discord.ui.TextInput(label="Zeitraum", placeholder="z. B. 30.12. - 04.01.")
   grund = discord.ui.TextInput(label="Grund", placeholder="z. B. Große Jagd / Familie besuchen")
 
   async def on_submit(self, interaction: discord.Interaction):
-    conn = sqlite3.connect("nadehi.db")
+    conn = get_conn()
     c = conn.cursor()
     c.execute(
         "REPLACE INTO reisen (user_id, username, zeitraum, grund) VALUES (?, ?, ?, ?)",
@@ -330,12 +576,7 @@ class ReiseModal(discord.ui.Modal, title="Auf weite Reise / Jagd"):
     conn.commit()
     conn.close()
 
-    if live_reisen_msg:
-      try:
-        await live_reisen_msg.edit(embed=get_reisen_embed())
-      except Exception:
-        pass
-
+    await sync_live_message(interaction.client, "reisen", get_reisen_embed())
     await interaction.response.send_message("✅ Du wurdest als **auf Reise** eingetragen.", ephemeral=True)
 
 
@@ -349,19 +590,14 @@ class ReisePanelView(discord.ui.View):
 
   @discord.ui.button(label="Zurück im Lager", style=discord.ButtonStyle.red, emoji="⛺", custom_id="nadehi_reise_del")
   async def back(self, interaction: discord.Interaction, button: discord.ui.Button):
-    conn = sqlite3.connect("nadehi.db")
+    conn = get_conn()
     c = conn.cursor()
     c.execute("DELETE FROM reisen WHERE user_id = ?", (str(interaction.user.id),))
     deleted = c.rowcount
     conn.commit()
     conn.close()
 
-    if live_reisen_msg:
-      try:
-        await live_reisen_msg.edit(embed=get_reisen_embed())
-      except Exception:
-        pass
-
+    await sync_live_message(interaction.client, "reisen", get_reisen_embed())
     msg = "⛺ Willkommen zurück im Lager!" if deleted else "Du warst nicht als abwesend eingetragen."
     await interaction.response.send_message(msg, ephemeral=True)
 
@@ -384,7 +620,7 @@ class StammesakteModal(discord.ui.Modal):
 
   async def on_submit(self, interaction: discord.Interaction):
     uid = str(self.target.id)
-    conn = sqlite3.connect("nadehi.db")
+    conn = get_conn()
     c = conn.cursor()
     c.execute("SELECT message_id FROM stammesakten WHERE user_id = ?", (uid,))
     row = c.fetchone()
@@ -432,16 +668,14 @@ class AkteSelectView(discord.ui.View):
     if not isinstance(member, discord.Member):
       member = await interaction.guild.fetch_member(member.id)
 
-    conn = sqlite3.connect("nadehi.db")
+    conn = get_conn()
     c = conn.cursor()
     c.execute("SELECT stammesname, rolle, taten, notizen FROM stammesakten WHERE user_id = ?", (str(member.id),))
     row = c.fetchone()
     conn.close()
 
     if self.mode == "edit":
-      await interaction.response.send_modal(
-          StammesakteModal(member, *(row if row else ("", "", "", "")))
-      )
+      await interaction.response.send_modal(StammesakteModal(member, *(row if row else ("", "", "", ""))))
     else:
       if not row:
         await interaction.response.send_message("❌ Für dieses Mitglied gibt es noch keine Akte.", ephemeral=True)
@@ -584,10 +818,35 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 
 @bot.event
 async def on_ready():
-  for v in [WissenPanelView(), VorratPanelView(), ReisePanelView(), AktenPanelView(), TicketPanelView()]:
+  for v in [WissenPanelView(), VorratPanelView(), ReisePanelView(), AktenPanelView(), TicketPanelView(), StoryPanelView()]:
     bot.add_view(v)
   synced = await bot.tree.sync()
+  await sync_live_message(bot, "vorrat", get_vorrat_embed())
+  await sync_live_message(bot, "reisen", get_reisen_embed())
   print(f"Häuptling Tomahawk ist online als {bot.user} | {len(synced)} Befehle synchronisiert.")
+
+
+@bot.event
+async def on_member_join(member: discord.Member):
+  kanal = member.guild.get_channel(WILLKOMMEN_KANAL_ID)
+  if not kanal:
+    return
+
+  embed = discord.Embed(
+      title="🪶 Ein neuer Gast tritt ans Feuer",
+      description=(
+          f"Willkommen bei den **Nadehi**, {member.mention}!\n\n"
+          "• Fragen zu Kultur, Sprache & Wörterbuch: `#apachen-fragen`\n"
+          "• Hinterlege deine Charakter-Geschichte mit `/storypanel`\n"
+          "• Kontakt zum Stammesrat oder Tauschhandel: `/ticketpanel`"
+      ),
+      color=discord.Color.from_rgb(139, 69, 19),
+  )
+  if member.guild.me and member.guild.me.display_avatar:
+    embed.set_thumbnail(url=member.guild.me.display_avatar.url)
+  embed.set_footer(text=f"Mitglied #{member.guild.member_count} • Häuptling Tomahawk")
+
+  await kanal.send(embed=embed)
 
 
 @bot.event
@@ -595,9 +854,8 @@ async def on_message(message: discord.Message):
   if message.author.bot:
     return
 
-  # Automatische Antwort im Apachen-Fragekanal
   if message.channel.id == FRAGE_KANAL_ID:
-    antwort = find_apache_answer(message.content)
+    antwort = build_frage_antwort(message.content)
     embed = discord.Embed(
         title="🪶 Häuptling Tomahawk antwortet",
         description=antwort,
@@ -609,11 +867,11 @@ async def on_message(message: discord.Message):
 
 
 # ==========================================
-# SLASH-BEFEHLE
+# SLASH-BEFEHLE: LERNEN, WÖRTERBUCH & STORY
 # ==========================================
 @bot.tree.command(name="frage", description="Stelle Häuptling Tomahawk eine Frage über die Apachen/Ndé")
 async def frage(interaction: discord.Interaction, deine_frage: str):
-  antwort = find_apache_answer(deine_frage)
+  antwort = build_frage_antwort(deine_frage)
   embed = discord.Embed(
       title=f"🪶 Frage: {deine_frage[:80]}",
       description=antwort,
@@ -622,6 +880,76 @@ async def frage(interaction: discord.Interaction, deine_frage: str):
   await interaction.response.send_message(embed=embed)
 
 
+@bot.tree.command(name="begriff_neu", description="Speichert einen neuen Begriff im Stammes-Wörterbuch")
+@app_commands.checks.has_permissions(administrator=True)
+async def begriff_neu(interaction: discord.Interaction, begriff: str, erklaerung: str, kategorie: str = "Sprache / Kultur"):
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute(
+      "REPLACE INTO woerterbuch (begriff, kategorie, erklaerung, autor) VALUES (?, ?, ?, ?)",
+      (begriff.strip(), kategorie.strip(), erklaerung.strip(), interaction.user.display_name),
+  )
+  conn.commit()
+  conn.close()
+  await interaction.response.send_message(
+      f"📖 Begriff **{begriff}** wurde ins Wörterbuch aufgenommen! Häuptling Tomahawk nutzt ihn ab sofort im Fragekanal.",
+      ephemeral=True,
+  )
+
+
+@bot.tree.command(name="begriff_loeschen", description="Löscht einen Begriff aus dem Wörterbuch")
+@app_commands.checks.has_permissions(administrator=True)
+async def begriff_loeschen(interaction: discord.Interaction, begriff: str):
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute("DELETE FROM woerterbuch WHERE LOWER(begriff) = LOWER(?)", (begriff.strip(),))
+  deleted = c.rowcount
+  conn.commit()
+  conn.close()
+  msg = f"🗑️ Begriff **{begriff}** wurde gelöscht." if deleted else "❌ Begriff nicht gefunden."
+  await interaction.response.send_message(msg, ephemeral=True)
+
+
+@bot.tree.command(name="woerterbuch", description="Zeigt alle selbst eingetragenen Begriffe im Wörterbuch")
+async def woerterbuch(interaction: discord.Interaction):
+  conn = get_conn()
+  c = conn.cursor()
+  c.execute("SELECT begriff, kategorie, erklaerung FROM woerterbuch ORDER BY begriff ASC")
+  rows = c.fetchall()
+  conn.close()
+
+  embed = discord.Embed(
+      title="📖 Lern- & Stammes-Wörterbuch der Nadehi",
+      color=discord.Color.from_rgb(139, 69, 19),
+  )
+  if not rows:
+    embed.description = "Das Wörterbuch ist noch leer. Füge Begriffe mit **`/begriff_neu`** hinzu!"
+  else:
+    lines = []
+    for b, k, e in rows:
+      kat = f" *({k})*" if k else ""
+      lines.append(f"• **{b}**{kat}: {e}")
+    embed.description = "\n".join(lines)[:4000]
+
+  embed.set_footer(text=f"{len(rows)} Einträge • Häuptling Tomahawk")
+  await interaction.response.send_message(embed=embed)
+
+
+@bot.tree.command(name="storypanel", description="Postet das Charakter-Story-Panel")
+@app_commands.checks.has_permissions(administrator=True)
+async def storypanel(interaction: discord.Interaction):
+  embed = discord.Embed(
+      title="📜 Chronik & Charakter-Geschichten der Nadehi",
+      description="Schreibe deine eigene Charakter-Geschichte für den Stamm oder lies die Geschichten deiner Gefährten.",
+      color=discord.Color.from_rgb(150, 90, 45),
+  )
+  await interaction.channel.send(embed=embed, view=StoryPanelView())
+  await interaction.response.send_message("Story-Panel gesendet!", ephemeral=True)
+
+
+# ==========================================
+# SLASH-BEFEHLE: PANELS & VERWALTUNG
+# ==========================================
 @bot.tree.command(name="wissenpanel", description="Postet das interaktive Apachen-Wissensmenü")
 @app_commands.checks.has_permissions(administrator=True)
 async def wissenpanel(interaction: discord.Interaction):
@@ -644,12 +972,12 @@ async def vorratpanel(interaction: discord.Interaction):
   await interaction.response.send_message("Vorratspanel gesendet!", ephemeral=True)
 
 
-@bot.tree.command(name="vorratliste", description="Postet die Live-Vorratsliste")
+@bot.tree.command(name="vorratliste", description="Postet die dauerhaft verknüpfte Live-Vorratsliste")
 @app_commands.checks.has_permissions(administrator=True)
 async def vorratliste(interaction: discord.Interaction):
-  global live_vorrat_msg
-  live_vorrat_msg = await interaction.channel.send(embed=get_vorrat_embed())
-  await interaction.response.send_message("Live-Vorratsliste eingerichtet!", ephemeral=True)
+  msg = await interaction.channel.send(embed=get_vorrat_embed())
+  save_live_message("vorrat", interaction.channel.id, msg.id)
+  await interaction.response.send_message("Live-Vorratsliste verknüpft!", ephemeral=True)
 
 
 @bot.tree.command(name="reisepanel", description="Postet das Abmelde-/Reisepanel")
@@ -662,12 +990,12 @@ async def reisepanel(interaction: discord.Interaction):
   await interaction.response.send_message("Reisepanel gesendet!", ephemeral=True)
 
 
-@bot.tree.command(name="reiseliste", description="Postet die Live-Liste der Abwesenden")
+@bot.tree.command(name="reiseliste", description="Postet die dauerhaft verknüpfte Live-Reiseliste")
 @app_commands.checks.has_permissions(administrator=True)
 async def reiseliste(interaction: discord.Interaction):
-  global live_reisen_msg
-  live_reisen_msg = await interaction.channel.send(embed=get_reisen_embed())
-  await interaction.response.send_message("Reiseliste eingerichtet!", ephemeral=True)
+  msg = await interaction.channel.send(embed=get_reisen_embed())
+  save_live_message("reisen", interaction.channel.id, msg.id)
+  await interaction.response.send_message("Live-Reiseliste verknüpft!", ephemeral=True)
 
 
 @bot.tree.command(name="stammakten", description="Postet das Stammesakten-Panel")
@@ -699,6 +1027,13 @@ async def versammlung(interaction: discord.Interaction, thema: str, zeitpunkt: s
   await interaction.response.send_message("Versammlung wurde ausgerufen!", ephemeral=True)
 
 
+@bot.tree.command(name="willkommentest", description="Testet die Willkommensnachricht mit deinem Profil")
+@app_commands.checks.has_permissions(administrator=True)
+async def willkommentest(interaction: discord.Interaction):
+  await on_member_join(interaction.user)
+  await interaction.response.send_message("Willkommensnachricht ausgelöst!", ephemeral=True)
+
+
 # ==========================================
 # KEEP-ALIVE WEBSERVER FÜR RENDER
 # ==========================================
@@ -724,4 +1059,6 @@ threading.Thread(target=run_web, daemon=True).start()
 # BOT STARTEN
 # ==========================================
 TOKEN = os.getenv("DISCORD_TOKEN")
+if not TOKEN:
+  raise RuntimeError("DISCORD_TOKEN ist nicht gesetzt!")
 bot.run(TOKEN)
