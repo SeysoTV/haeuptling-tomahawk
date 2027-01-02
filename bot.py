@@ -871,6 +871,7 @@ class VersammlungView(discord.ui.View):
   async def b3(self, i: discord.Interaction, b: discord.ui.Button):
     await self.vote(i, "nicht")
 
+
 # ==========================================
 # AUTOMATISCHE VERSAMMLUNG (TÄGLICH 19 UHR)
 # ==========================================
@@ -931,10 +932,11 @@ async def erinnerung_loop():
   rolle = get_nadehi_role(kanal.guild)
   rolle_mention = rolle.mention if rolle else f"@{ROLLE_NADEHI}"
 
-LETZTE_ERINNERUNG = now
+  LETZTE_ERINNERUNG = now
   await kanal.send(
       f"🔔 {rolle_mention} Erinnerung: Heute um **19:00 Uhr** ist Versammlung am Lagerfeuer – tragt euch oben ein!"
   )
+
 
 # ==========================================
 # BOT SETUP & EVENTS
@@ -952,6 +954,10 @@ async def on_ready():
   synced = await bot.tree.sync()
   await sync_live_message(bot, "vorrat", get_vorrat_embed())
   await sync_live_message(bot, "reisen", get_reisen_embed())
+  if not taegliche_versammlung_loop.is_running():
+    taegliche_versammlung_loop.start()
+  if not erinnerung_loop.is_running():
+    erinnerung_loop.start()
   print(f"Häuptling Tomahawk ist online als {bot.user} | {len(synced)} Befehle synchronisiert.")
 
 
@@ -993,19 +999,6 @@ async def on_message(message: discord.Message):
     await message.reply(embed=embed)
 
   await bot.process_commands(message)
-
-  @bot.event
-async def on_ready():
-  for v in [WissenPanelView(), VorratPanelView(), ReisePanelView(), AktenPanelView(), TicketPanelView(), StoryPanelView()]:
-    bot.add_view(v)
-  synced = await bot.tree.sync()
-  await sync_live_message(bot, "vorrat", get_vorrat_embed())
-  await sync_live_message(bot, "reisen", get_reisen_embed())
-  if not taegliche_versammlung_loop.is_running():
-    taegliche_versammlung_loop.start()
-  if not erinnerung_loop.is_running():
-    erinnerung_loop.start()
-  print(f"Häuptling Tomahawk ist online als {bot.user} | {len(synced)} Befehle synchronisiert.")
 
 
 # ==========================================
@@ -1096,7 +1089,7 @@ async def storypanel(interaction: discord.Interaction):
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
     rolle="Welche Rolle wird gewählt? (z. B. Häuptling, Schamane, Pferdetrainer)",
-    max_auswahl="Wie viele Personen darf jeder ankreuzen? (1 bis 10)",
+    max_auswahl="Wie viele Personen darf jeder ankreuzen? (1 bis 25)",
     beschreibung="Kurzer Info-Text zur Wahl (optional)",
 )
 async def rollen_umfrage(
@@ -1105,7 +1098,7 @@ async def rollen_umfrage(
     max_auswahl: int = 1,
     beschreibung: str = "Stimmt ab, wer diese Aufgabe bei den Nadehi übernehmen soll!",
 ):
-  max_auswahl = max(1, min(10, max_auswahl))
+  max_auswahl = max(1, min(25, max_auswahl))
   data = RollenUmfrageData(
       titel=f"Wer soll {rolle} sein?",
       beschreibung=beschreibung,
