@@ -931,10 +931,10 @@ async def erinnerung_loop():
   rolle = get_nadehi_role(kanal.guild)
   rolle_mention = rolle.mention if rolle else f"@{ROLLE_NADEHI}"
 
-  LETZTE_ERINNERUNG = now
+LETZTE_ERINNERUNG = now
   await kanal.send(
       f"🔔 {rolle_mention} Erinnerung: Heute um **19:00 Uhr** ist Versammlung am Lagerfeuer – tragt euch oben ein!"
-    
+  )
 
 # ==========================================
 # BOT SETUP & EVENTS
