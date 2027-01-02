@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 import re
@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 # ==========================================
 # EINSTELLUNGEN FÜR DIE NADEHI
@@ -871,6 +871,70 @@ class VersammlungView(discord.ui.View):
   async def b3(self, i: discord.Interaction, b: discord.ui.Button):
     await self.vote(i, "nicht")
 
+# ==========================================
+# AUTOMATISCHE VERSAMMLUNG (TÄGLICH 19 UHR)
+# ==========================================
+AKTIVE_VERSAMMLUNG = None
+LETZTE_ERINNERUNG = None
+
+
+def get_nadehi_role(guild: discord.Guild):
+  return discord.utils.get(guild.roles, name=ROLLE_NADEHI)
+
+
+async def sende_taegliche_versammlung():
+  global AKTIVE_VERSAMMLUNG, LETZTE_ERINNERUNG
+  kanal = bot.get_channel(LAGERFEUER_KANAL_ID)
+  if not kanal:
+    try:
+      kanal = await bot.fetch_channel(LAGERFEUER_KANAL_ID)
+    except Exception:
+      return
+
+  rolle = get_nadehi_role(kanal.guild)
+  rolle_mention = rolle.mention if rolle else f"@{ROLLE_NADEHI}"
+
+  data = VersammlungData(
+      thema="Tägliches Treffen am Lagerfeuer",
+      zeitpunkt="Heute, 19:00 Uhr",
+      rolle_mention=rolle_mention,
+  )
+  AKTIVE_VERSAMMLUNG = data
+  LETZTE_ERINNERUNG = datetime.now()
+
+  await kanal.send(
+      content=f"{rolle_mention} 🔥 **Tägliche Versammlung am Lagerfeuer (19:00 Uhr)!**",
+      embed=data.build_embed(),
+      view=VersammlungView(data),
+  )
+
+
+@tasks.loop(time=time(hour=19, minute=0))
+async def taegliche_versammlung_loop():
+  await sende_taegliche_versammlung()
+
+
+@tasks.loop(hours=3)
+async def erinnerung_loop():
+  global LETZTE_ERINNERUNG
+  if AKTIVE_VERSAMMLUNG is None:
+    return
+
+  now = datetime.now()
+  if LETZTE_ERINNERUNG and (now - LETZTE_ERINNERUNG) < timedelta(hours=2, minutes=55):
+    return
+
+  kanal = bot.get_channel(LAGERFEUER_KANAL_ID)
+  if not kanal:
+    return
+
+  rolle = get_nadehi_role(kanal.guild)
+  rolle_mention = rolle.mention if rolle else f"@{ROLLE_NADEHI}"
+
+  LETZTE_ERINNERUNG = now
+  await kanal.send(
+      f"🔔 {rolle_mention} Erinnerung: Heute um **19:00 Uhr** ist Versammlung am Lagerfeuer – tragt euch oben ein!"
+    
 
 # ==========================================
 # BOT SETUP & EVENTS
@@ -929,6 +993,19 @@ async def on_message(message: discord.Message):
     await message.reply(embed=embed)
 
   await bot.process_commands(message)
+
+  @bot.event
+async def on_ready():
+  for v in [WissenPanelView(), VorratPanelView(), ReisePanelView(), AktenPanelView(), TicketPanelView(), StoryPanelView()]:
+    bot.add_view(v)
+  synced = await bot.tree.sync()
+  await sync_live_message(bot, "vorrat", get_vorrat_embed())
+  await sync_live_message(bot, "reisen", get_reisen_embed())
+  if not taegliche_versammlung_loop.is_running():
+    taegliche_versammlung_loop.start()
+  if not erinnerung_loop.is_running():
+    erinnerung_loop.start()
+  print(f"Häuptling Tomahawk ist online als {bot.user} | {len(synced)} Befehle synchronisiert.")
 
 
 # ==========================================
